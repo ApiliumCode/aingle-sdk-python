@@ -98,6 +98,12 @@ def record_decision(private_key, port=48189):
 - Studio retains the exact body in history. Keep secrets, document contents and
   personal data out of events. A correction uses a new ID, `kind="correction"`
   and `supersedes` set to the old subject. REST `forget()` only affects memory.
+- An optional `relations` list adds one to four signed RDF links. For example,
+  use `{"predicate": "urn:aingle:relation:v1:paidBy", "object": "urn:aingle:entity:v1:bank:Account:" + opaque_id}`
+  for source `bank`. Supply a pseudonymous identifier of 64 lowercase hex
+  characters. Each predicate must be unique. The SDK signs the supplied
+  identifiers as given. Use the Connect observer to pseudonymize source fields.
+  Only `dependsOn` expresses evidence dependencies for impact analysis.
 - `sign_event` accepts a dictionary or exact UTF-8 JSON bytes up to 16 KiB.
   The signature covers `b"aingle-connect-v1\n"` followed by the body. The
   immutable `SignedEvent` carries `body`, lowercase hex `signature`, `subject`

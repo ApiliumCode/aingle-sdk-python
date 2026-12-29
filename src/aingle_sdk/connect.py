@@ -37,7 +37,9 @@ def _subject(body: bytes) -> str:
     except RecursionError as exc:
         raise ValueError("Invalid event JSON") from exc
     if not isinstance(event, dict) or not (
-        _REQUIRED <= event.keys() <= _REQUIRED | {"dependsOn", "supersedes"}
+        _REQUIRED
+        <= event.keys()
+        <= _REQUIRED | {"dependsOn", "supersedes", "relations"}
     ):
         raise ValueError("Missing or unexpected Connect fields")
     if not all(isinstance(event[key], str) for key in _REQUIRED):
@@ -55,6 +57,31 @@ def _subject(body: bytes) -> str:
     if not summary.strip() or len(summary) > 2048 or "\0" in summary:
         raise ValueError("Invalid summary")
     subject = f"urn:aingle:event:v1:{event['source']}:{event['id']}"
+    if "relations" in event:
+        links = event["relations"]
+        if not isinstance(links, list) or not 1 <= len(links) <= 4:
+            raise ValueError("Invalid relationships")
+        seen = set()
+        for link in links:
+            if not isinstance(link, dict) or link.keys() != {"predicate", "object"}:
+                raise ValueError("Invalid relationship")
+            predicate, target = link["predicate"], link["object"]
+            if not (
+                isinstance(predicate, str)
+                and isinstance(target, str)
+                and re.fullmatch(
+                    "urn:aingle:relation:v1:[A-Za-z][A-Za-z0-9_]{0,47}", predicate
+                )
+                and predicate not in seen
+                and re.fullmatch(
+                    "urn:aingle:entity:v1:"
+                    + re.escape(event["source"])
+                    + ":[A-Za-z][A-Za-z0-9_]{0,47}:[0-9a-f]{64}",
+                    target,
+                )
+            ):
+                raise ValueError("Invalid relationship")
+            seen.add(predicate)
     deps = event.get("dependsOn", [])
     if (
         not isinstance(deps, list)

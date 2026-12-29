@@ -31,6 +31,24 @@ def test_shared_vector():
         signed.verify(Ed25519PrivateKey.generate().public_key())
 
 
+def test_typed_relations_are_scoped_and_unambiguous():
+    key = Ed25519PrivateKey.generate()
+    target = "urn:aingle:entity:v1:" + EVENT["source"] + ":Account:" + "a" * 64
+    relation = {"predicate": "urn:aingle:relation:v1:paidBy", "object": target}
+    event = sign_event(dict(EVENT, relations=[relation]), key)
+    event.verify(key.public_key())
+    for bad in [
+        None,
+        [],
+        [relation, relation],
+        [dict(relation, object=target.upper())],
+        [dict(relation, predicate="urn:aingle:decision:v1:agent")],
+        [dict(relation, extra="not-allowed")],
+    ]:
+        with pytest.raises(ValueError):
+            sign_event(dict(EVENT, relations=bad), key)
+
+
 def test_sign_exact_utf8_once():
     key = Ed25519PrivateKey.generate()
     signed = sign_event(EVENT, key)
