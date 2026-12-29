@@ -1,16 +1,16 @@
 # AIngle SDK for Python
 
-This development version targets AIngle Cortex and Studio 0.15. Use
+Version 0.15.0 supports AIngle Córtex and Studio 0.15.0. Use
 `AIngleClient` for the REST graph and operational memory, `HistoryClient` for
 authenticated historical reads and the optional Connect producer for writes.
 
 ## Installation
 
-Install from this checkout with Python 3.9 or later. REST and History clients
+Download the wheel and its SHA-256 checksum from [GitHub Releases](https://github.com/ApiliumCode/aingle-sdk-python/releases/tag/v0.15.0). Verify the checksum and install with Python 3.9 or later. REST and History clients
 work without the `[connect]` extra.
 
 ```bash
-python -m pip install ".[connect]"
+python -m pip install "./aingle_sdk-0.15.0-py3-none-any.whl[connect]"
 ```
 
 ## Quick Start
