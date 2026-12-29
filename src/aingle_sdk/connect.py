@@ -15,30 +15,18 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
+from ._wire import iri as _iri
+from ._wire import unique as _unique
 from .types import AIngleError
 
 _DOMAIN = b"aingle-connect-v1\n"
 _NAME = re.compile(r"[A-Za-z0-9._-]{1,96}")
-_IRI = re.compile(r'(?:https?://|urn:)[^<>"{}|\\^\x00-\x20]{1,1024}')
 _TIME = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
     r"(?:\.[0-9]{1,9})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
 )
 _KINDS = {"memory", "decision", "action", "outcome", "correction", "fact"}
 _REQUIRED = {"source", "id", "kind", "agent", "occurredAt", "summary"}
-
-
-def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Repeated JSON key")
-        result[key] = value
-    return result
-
-
-def _iri(value: Any) -> bool:
-    return isinstance(value, str) and len(value) <= 1024 and bool(_IRI.fullmatch(value))
 
 
 def _subject(body: bytes) -> str:

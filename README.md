@@ -1,13 +1,13 @@
 # AIngle SDK for Python
 
-This development version targets AIngle Cortex 0.15. Use `AIngleClient` for
-the REST graph and operational memory. The optional Connect producer sends
-signed events to a local Studio 0.15 webhook.
+This development version targets AIngle Cortex and Studio 0.15. Use
+`AIngleClient` for the REST graph and operational memory, `HistoryClient` for
+authenticated historical reads and the optional Connect producer for writes.
 
 ## Installation
 
-Install from this checkout with Python 3.9 or later. To install only the REST
-client, omit the `[connect]` extra.
+Install from this checkout with Python 3.9 or later. REST and History clients
+work without the `[connect]` extra.
 
 ```bash
 python -m pip install ".[connect]"
@@ -28,6 +28,47 @@ with AIngleClient() as client:
     for hit in client.recall(tags=["preference"], limit=5):
         print(hit.relevance, hit.data)
 ```
+
+## Read a Studio project's history
+
+Ask the project operator for a private `.aingle-reader` grant with the
+`memory` and/or `impact` scopes. Keep it outside source control and restrict
+file access to the reader. Confirm the project signer over a trusted channel.
+History uses a dedicated loopback listener. It does not need a Studio session
+token or a Connect producer key.
+
+```python
+import json
+from pathlib import Path
+from aingle_sdk.history import HistoryClient
+
+grant = json.loads(Path("/private/risk.aingle-reader").read_bytes())
+history = HistoryClient.from_grant(grant)
+base = history.head()["base"]
+memory = history.memory("urn:agent:lab", base=base, target=base)
+impact = history.impact("urn:evidence:abc", base=base, target=base, depth=4)
+for entry in impact["decisions"]:
+    print(entry["subject"], entry["path"])
+if impact["truncated"] or impact["missing"]:
+    print("Partial results or missing metadata", impact["missing"])
+```
+
+For credentials supplied by a secret manager, construct
+`HistoryClient(port=port, signer=signer, key_id=key_id, secret=secret)`.
+The signer and secret are lowercase hex strings of 32 bytes each. The client
+uses only `http://127.0.0.1:<port>`. Each call authenticates its request with
+a fresh nonce and checks the response MAC before decoding JSON. The MAC
+authenticates the local service. Independent verification of an individual
+signature requires its original evidence and a trusted key.
+
+Use the current `base` and an earlier `target` hash to inspect an earlier state.
+The default `limit` is 32 records (1–128). Impact walks at most `depth` hops
+(1–8, default 4). Each path lists row IDs from the evidence to a dependent
+decision, action or outcome. The client checks the project and revision
+bindings, public fields, size limits and path links. A stale base can return
+409. Fetch a fresh head and explicitly choose whether to retain the target.
+Check the grant on 401 or 403 and back off on 429. Rejected calls raise
+`AIngleError` without including the remote response body.
 
 ## Send signed evidence to Studio
 
@@ -92,7 +133,7 @@ client = AIngleClient(base_url="https://cortex.example.com", token="my-token")
 
 ## API Reference
 
-All methods are synchronous and raise `AIngleError(status, message)` on any
+All REST methods are synchronous and raise `AIngleError(status, message)` on any
 non-2xx response.
 
 ### Health and stats

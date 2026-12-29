@@ -19,6 +19,7 @@ wheels/
 .installed.cfg
 *.egg
 .env
+*.aingle-reader
 .venv
 env/
 venv/

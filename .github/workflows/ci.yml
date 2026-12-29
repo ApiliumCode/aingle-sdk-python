@@ -33,6 +33,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/consumer"
           source "$RUNNER_TEMP/consumer/bin/activate"
           python -m pip install "$wheel"
+          python -I -c 'from aingle_sdk.history import HistoryClient'
           python -I -c 'from aingle_sdk import AIngleClient, __version__; from importlib.metadata import version; assert __version__ == version("aingle-sdk")'
           python -m pip install "$wheel[connect]" pytest
           python -m pip check
