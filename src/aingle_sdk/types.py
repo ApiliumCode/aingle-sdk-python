@@ -7,8 +7,8 @@ plain dataclasses to keep the package dependency-light.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Union
+from dataclasses import dataclass
+from typing import Any, Union
 
 # A triple's ``object`` is an untagged union serialized as the raw JSON value:
 #   string  -> "hello"
@@ -16,10 +16,10 @@ from typing import Any, Dict, List, Optional, Union
 #   float   -> 4.2
 #   boolean -> true
 #   node ref (IRI) -> {"node": "http://example.org/thing"}
-Value = Union[str, int, float, bool, Dict[str, str]]
+Value = Union[str, int, float, bool, dict[str, str]]
 
 
-def node_ref(iri: str) -> Dict[str, str]:
+def node_ref(iri: str) -> dict[str, str]:
     """Build a node-reference (IRI) object Value: ``{"node": iri}``."""
     return {"node": iri}
 
@@ -39,7 +39,7 @@ class AIngleError(Exception):
 @dataclass
 class ComponentHealth:
     status: str
-    message: Optional[str] = None
+    message: str | None = None
 
 
 @dataclass
@@ -88,7 +88,7 @@ class RecallResult:
     id: str
     entry_type: str
     data: Any
-    tags: List[str]
+    tags: list[str]
     importance: float
     relevance: float
     source: str
@@ -114,8 +114,8 @@ class Triple:
     subject: str
     predicate: str
     object: Value
-    id: Optional[str] = None
-    created_at: Optional[str] = None
+    id: str | None = None
+    created_at: str | None = None
 
 
 @dataclass
@@ -127,7 +127,7 @@ class CreateTriple:
 
 @dataclass
 class TripleList:
-    triples: List[Triple]
+    triples: list[Triple]
     total: int
     limit: int
     offset: int
@@ -135,7 +135,7 @@ class TripleList:
 
 @dataclass
 class BatchInsertResult:
-    inserted: List[Triple]
+    inserted: list[Triple]
     total: int
     duplicates: int
 
@@ -145,28 +145,28 @@ class BatchInsertResult:
 
 @dataclass
 class QueryResult:
-    matches: List[Triple]
+    matches: list[Triple]
     total: int
     pattern: Any
 
 
 @dataclass
 class SubjectsResult:
-    subjects: List[str]
+    subjects: list[str]
     total: int
 
 
 @dataclass
 class PredicatesResult:
-    predicates: List[str]
+    predicates: list[str]
     total: int
 
 
-def _component(raw: Dict[str, Any]) -> ComponentHealth:
+def _component(raw: dict[str, Any]) -> ComponentHealth:
     return ComponentHealth(status=raw["status"], message=raw.get("message"))
 
 
-def parse_health(raw: Dict[str, Any]) -> Health:
+def parse_health(raw: dict[str, Any]) -> Health:
     comps = raw.get("components", {})
     return Health(
         status=raw["status"],
@@ -177,7 +177,7 @@ def parse_health(raw: Dict[str, Any]) -> Health:
     )
 
 
-def parse_stats(raw: Dict[str, Any]) -> Stats:
+def parse_stats(raw: dict[str, Any]) -> Stats:
     g = raw.get("graph", {})
     s = raw.get("server", {})
     return Stats(
@@ -195,7 +195,7 @@ def parse_stats(raw: Dict[str, Any]) -> Stats:
     )
 
 
-def parse_recall_result(raw: Dict[str, Any]) -> RecallResult:
+def parse_recall_result(raw: dict[str, Any]) -> RecallResult:
     return RecallResult(
         id=raw["id"],
         entry_type=raw["entry_type"],
@@ -210,7 +210,7 @@ def parse_recall_result(raw: Dict[str, Any]) -> RecallResult:
     )
 
 
-def parse_memory_stats(raw: Dict[str, Any]) -> MemoryStats:
+def parse_memory_stats(raw: dict[str, Any]) -> MemoryStats:
     return MemoryStats(
         stm_count=raw.get("stm_count", 0),
         stm_capacity=raw.get("stm_capacity", 0),
@@ -220,7 +220,7 @@ def parse_memory_stats(raw: Dict[str, Any]) -> MemoryStats:
     )
 
 
-def parse_triple(raw: Dict[str, Any]) -> Triple:
+def parse_triple(raw: dict[str, Any]) -> Triple:
     return Triple(
         subject=raw["subject"],
         predicate=raw["predicate"],
@@ -230,7 +230,7 @@ def parse_triple(raw: Dict[str, Any]) -> Triple:
     )
 
 
-def parse_triple_list(raw: Dict[str, Any]) -> TripleList:
+def parse_triple_list(raw: dict[str, Any]) -> TripleList:
     return TripleList(
         triples=[parse_triple(t) for t in raw.get("triples", [])],
         total=raw.get("total", 0),
@@ -239,7 +239,7 @@ def parse_triple_list(raw: Dict[str, Any]) -> TripleList:
     )
 
 
-def parse_batch_insert(raw: Dict[str, Any]) -> BatchInsertResult:
+def parse_batch_insert(raw: dict[str, Any]) -> BatchInsertResult:
     return BatchInsertResult(
         inserted=[parse_triple(t) for t in raw.get("inserted", [])],
         total=raw.get("total", 0),
@@ -247,7 +247,7 @@ def parse_batch_insert(raw: Dict[str, Any]) -> BatchInsertResult:
     )
 
 
-def parse_query_result(raw: Dict[str, Any]) -> QueryResult:
+def parse_query_result(raw: dict[str, Any]) -> QueryResult:
     return QueryResult(
         matches=[parse_triple(t) for t in raw.get("matches", [])],
         total=raw.get("total", 0),

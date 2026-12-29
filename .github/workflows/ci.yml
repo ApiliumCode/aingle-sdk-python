@@ -4,15 +4,70 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      cortex_ref:
+        description: "Trusted ApiliumCode/aingle 0.15 revision for a live REST test"
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    # setup-python provides CPython 3.9 for Ubuntu 24.04, but not 26.04.
+    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    strategy:
+      matrix:
+        python: ["3.9", "3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build and test the installed wheel
+        run: |
+          python -m pip install build
+          python -m build
+          wheel=$(realpath dist/*.whl)
+          python -m venv "$RUNNER_TEMP/consumer"
+          source "$RUNNER_TEMP/consumer/bin/activate"
+          python -m pip install "$wheel"
+          python -I -c 'from aingle_sdk.history import HistoryClient'
+          python -I -c 'from aingle_sdk import AIngleClient, __version__; from importlib.metadata import version; assert __version__ == version("aingle-sdk")'
+          python -m pip install "$wheel[connect]" pytest
+          python -m pip check
+          python -I -m pytest -q --import-mode=importlib
+      - name: Lint, format and type-check
+        if: matrix.python == '3.12'
+        run: |
+          python -m pip install ".[connect,dev]"
+          ruff check src tests
+          ruff format --check src tests
+          mypy src
+
+  live:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: ApiliumCode/aingle
+          ref: ${{ inputs.cortex_ref }}
+          path: cortex
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install .
-      - run: python -c "import aingle_sdk; print(aingle_sdk.__version__)"
-      - run: python -m py_compile src/aingle_sdk/*.py
+      - name: Build selected Cortex revision
+        working-directory: cortex
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsodium-dev libssl-dev pkg-config
+          cargo build --locked -p aingle_cortex --bin aingle-cortex
+      - name: Test REST against a disposable local database
+        run: |
+          python -m pip install . pytest
+          AINGLE_CORTEX_BIN="$PWD/cortex/target/debug/aingle-cortex" python -I -m pytest -q tests/test_cortex.py
