@@ -8,7 +8,8 @@ memory cortex for AI agents. Built on httpx.
 from __future__ import annotations
 
 import json as _json
-from typing import Any, Dict, List, Optional
+from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -41,6 +42,25 @@ DEFAULT_BASE_URL = "http://127.0.0.1:19090"
 DEFAULT_TIMEOUT = 30.0
 
 
+def _name(value: str) -> str:
+    """Cortex renders named nodes as <name> but expects bare names in queries."""
+    return value[1:-1] if value.startswith("<") and value.endswith(">") else value
+
+
+def _value(value: Value) -> Value:
+    if isinstance(value, dict):
+        if value.keys() != {"node"} or not isinstance(value["node"], str):
+            raise ValueError("Expected a single node IRI")
+        return {"node": _name(value["node"])}
+    return value
+
+
+def _identifier(value: str) -> str:
+    if value in ("", ".", ".."):
+        raise ValueError("Expected a resource identifier")
+    return quote(value, safe="")
+
+
 class AIngleClient:
     """
     Client for the AIngle Cortex REST API.
@@ -59,7 +79,7 @@ class AIngleClient:
     def __init__(
         self,
         base_url: str = DEFAULT_BASE_URL,
-        token: Optional[str] = None,
+        token: str | None = None,
         timeout: float = DEFAULT_TIMEOUT,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -76,7 +96,7 @@ class AIngleClient:
             timeout=timeout,
         )
 
-    def __enter__(self) -> "AIngleClient":
+    def __enter__(self) -> AIngleClient:
         return self
 
     def __exit__(self, *args: Any) -> None:
@@ -93,16 +113,12 @@ class AIngleClient:
         method: str,
         path: str,
         *,
-        params: Optional[Dict[str, Any]] = None,
-        json: Optional[Any] = None,
+        params: dict[str, Any] | None = None,
+        json: Any | None = None,
     ) -> Any:
         clean_params = None
         if params is not None:
-            clean_params = {
-                k: (_json.dumps(v) if isinstance(v, (dict, bool)) else v)
-                for k, v in params.items()
-                if v is not None
-            }
+            clean_params = {k: v for k, v in params.items() if v is not None}
 
         try:
             response = self._http.request(
@@ -114,7 +130,7 @@ class AIngleClient:
         except httpx.HTTPError as exc:  # network / transport failure
             raise AIngleError(0, str(exc)) from exc
 
-        if response.status_code >= 400:
+        if not response.is_success:
             raise AIngleError(response.status_code, self._error_message(response))
 
         if response.status_code == 204 or not response.content:
@@ -151,12 +167,12 @@ class AIngleClient:
         entry_type: str,
         data: Any,
         *,
-        tags: Optional[List[str]] = None,
+        tags: list[str] | None = None,
         importance: float = 0.0,
-        embedding: Optional[List[float]] = None,
+        embedding: list[float] | None = None,
     ) -> RememberResponse:
         """POST /api/v1/memory/remember"""
-        body: Dict[str, Any] = {
+        body: dict[str, Any] = {
             "entry_type": entry_type,
             "data": data,
             "tags": tags or [],
@@ -170,14 +186,14 @@ class AIngleClient:
     def recall(
         self,
         *,
-        text: Optional[str] = None,
-        tags: Optional[List[str]] = None,
-        entry_type: Optional[str] = None,
-        min_importance: Optional[float] = None,
-        limit: Optional[int] = None,
-    ) -> List[RecallResult]:
+        text: str | None = None,
+        tags: list[str] | None = None,
+        entry_type: str | None = None,
+        min_importance: float | None = None,
+        limit: int | None = None,
+    ) -> list[RecallResult]:
         """POST /api/v1/memory/recall"""
-        body: Dict[str, Any] = {"tags": tags or []}
+        body: dict[str, Any] = {"tags": tags or []}
         if text is not None:
             body["text"] = text
         if entry_type is not None:
@@ -192,14 +208,14 @@ class AIngleClient:
     def search(
         self,
         *,
-        embedding: List[float],
+        embedding: list[float],
         k: int,
         min_similarity: float = 0.0,
-        entry_type: Optional[str] = None,
-        tags: Optional[List[str]] = None,
-    ) -> List[RecallResult]:
+        entry_type: str | None = None,
+        tags: list[str] | None = None,
+    ) -> list[RecallResult]:
         """POST /api/v1/memory/search (vector / semantic search)"""
-        body: Dict[str, Any] = {
+        body: dict[str, Any] = {
             "embedding": embedding,
             "k": k,
             "min_similarity": min_similarity,
@@ -217,46 +233,50 @@ class AIngleClient:
 
     def forget(self, id: str) -> None:
         """DELETE /api/v1/memory/{id}"""
-        self._request("DELETE", f"/api/v1/memory/{id}")
+        self._request("DELETE", f"/api/v1/memory/{_identifier(id)}")
 
     # --- triples ----------------------------------------------------------
 
-    def create_triple(
-        self, subject: str, predicate: str, object: Value
-    ) -> Triple:
+    def create_triple(self, subject: str, predicate: str, object: Value) -> Triple:
         """POST /api/v1/triples"""
-        body = {"subject": subject, "predicate": predicate, "object": object}
+        body = {
+            "subject": _name(subject),
+            "predicate": _name(predicate),
+            "object": _value(object),
+        }
         return parse_triple(self._request("POST", "/api/v1/triples", json=body))
 
     def list_triples(
         self,
         *,
-        subject: Optional[str] = None,
-        predicate: Optional[str] = None,
-        object: Optional[Value] = None,
-        limit: Optional[int] = None,
-        offset: Optional[int] = None,
+        subject: str | None = None,
+        predicate: str | None = None,
+        object: Value | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> TripleList:
         """GET /api/v1/triples"""
-        params: Dict[str, Any] = {
+        params: dict[str, Any] = {
             "subject": subject,
             "predicate": predicate,
-            "object": object,
+            # URL filters are strings. JSON-quote literals such as "42" or
+            # '{"node":"urn:x"}' so they do not become integers or links.
+            "object": _json.dumps(_value(object), allow_nan=False)
+            if object is not None
+            else None,
             "limit": limit,
             "offset": offset,
         }
-        return parse_triple_list(
-            self._request("GET", "/api/v1/triples", params=params)
-        )
+        return parse_triple_list(self._request("GET", "/api/v1/triples", params=params))
 
-    def create_triples(self, triples: List[CreateTriple]) -> BatchInsertResult:
+    def create_triples(self, triples: list[CreateTriple]) -> BatchInsertResult:
         """POST /api/v1/triples/batch"""
         body = {
             "triples": [
                 {
-                    "subject": t.subject,
-                    "predicate": t.predicate,
-                    "object": t.object,
+                    "subject": _name(t.subject),
+                    "predicate": _name(t.predicate),
+                    "object": _value(t.object),
                 }
                 for t in triples
             ]
@@ -267,44 +287,45 @@ class AIngleClient:
 
     def get_triple(self, id: str) -> Triple:
         """GET /api/v1/triples/{id}"""
-        return parse_triple(self._request("GET", f"/api/v1/triples/{id}"))
+        return parse_triple(self._request("GET", f"/api/v1/triples/{_identifier(id)}"))
 
     def delete_triple(self, id: str) -> None:
         """DELETE /api/v1/triples/{id}"""
-        self._request("DELETE", f"/api/v1/triples/{id}")
+        self._request("DELETE", f"/api/v1/triples/{_identifier(id)}")
 
     # --- query ------------------------------------------------------------
 
     def query(
         self,
         *,
-        subject: Optional[str] = None,
-        predicate: Optional[str] = None,
-        object: Optional[Value] = None,
-        limit: Optional[int] = None,
+        subject: str | None = None,
+        predicate: str | None = None,
+        object: Value | None = None,
+        limit: int | None = None,
     ) -> QueryResult:
         """POST /api/v1/query"""
-        body: Dict[str, Any] = {}
+        body: dict[str, Any] = {}
         if subject is not None:
-            body["subject"] = subject
+            body["subject"] = _name(subject)
         if predicate is not None:
-            body["predicate"] = predicate
+            body["predicate"] = _name(predicate)
         if object is not None:
-            body["object"] = object
+            body["object"] = _value(object)
         if limit is not None:
             body["limit"] = limit
-        return parse_query_result(
-            self._request("POST", "/api/v1/query", json=body)
-        )
+        return parse_query_result(self._request("POST", "/api/v1/query", json=body))
 
     def subjects(
         self,
         *,
-        predicate: Optional[str] = None,
-        limit: Optional[int] = None,
+        predicate: str | None = None,
+        limit: int | None = None,
     ) -> SubjectsResult:
         """GET /api/v1/query/subjects"""
-        params = {"predicate": predicate, "limit": limit}
+        params = {
+            "predicate": _name(predicate) if predicate is not None else None,
+            "limit": limit,
+        }
         raw = self._request("GET", "/api/v1/query/subjects", params=params)
         return SubjectsResult(
             subjects=list(raw.get("subjects", [])), total=raw.get("total", 0)
@@ -313,11 +334,14 @@ class AIngleClient:
     def predicates(
         self,
         *,
-        subject: Optional[str] = None,
-        limit: Optional[int] = None,
+        subject: str | None = None,
+        limit: int | None = None,
     ) -> PredicatesResult:
         """GET /api/v1/query/predicates"""
-        params = {"subject": subject, "limit": limit}
+        params = {
+            "subject": _name(subject) if subject is not None else None,
+            "limit": limit,
+        }
         raw = self._request("GET", "/api/v1/query/predicates", params=params)
         return PredicatesResult(
             predicates=list(raw.get("predicates", [])), total=raw.get("total", 0)

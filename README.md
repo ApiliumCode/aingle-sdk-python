@@ -1,14 +1,16 @@
 # AIngle SDK for Python
 
-Python SDK for [AIngle](https://apilium.com), the verifiable memory cortex for
-AI agents. AIngle Cortex is a semantic graph plus vector memory served over a
-REST API, so your agents can remember, recall, and reason over durable,
-queryable knowledge.
+This development version targets AIngle Cortex 0.15. Use `AIngleClient` for
+the REST graph and operational memory. The optional Connect producer sends
+signed events to a local Studio 0.15 webhook.
 
 ## Installation
 
+Install from this checkout with Python 3.9 or later. To install only the REST
+client, omit the `[connect]` extra.
+
 ```bash
-pip install aingle-sdk
+python -m pip install ".[connect]"
 ```
 
 ## Quick Start
@@ -16,22 +18,63 @@ pip install aingle-sdk
 ```python
 from aingle_sdk import AIngleClient
 
-client = AIngleClient()  # defaults to http://127.0.0.1:19090
-
-# Remember a note.
-saved = client.remember(
-    "note",
-    {"text": "Ada prefers dark roast coffee"},
-    tags=["preference"],
-    importance=0.7,
-)
-print("stored id:", saved.id)
-
-# Recall it later by semantic text.
-hits = client.recall(text="what coffee does Ada like?", limit=5)
-for hit in hits:
-    print(hit.relevance, hit.data)
+with AIngleClient() as client:
+    saved = client.remember(
+        "note",
+        {"text": "Ada prefers dark roast coffee"},
+        tags=["preference"],
+        importance=0.7,
+    )
+    for hit in client.recall(tags=["preference"], limit=5):
+        print(hit.relevance, hit.data)
 ```
+
+## Send signed evidence to Studio
+
+Enable Connect on an editable Studio project. Register your producer's public
+Ed25519 key under the source name `lab` with the operator. Supply your own
+`Ed25519PrivateKey` from `cryptography` to this function. Only the body and
+signature travel to the webhook.
+
+```python
+from aingle_sdk.connect import sign_event, send_event
+
+def record_decision(private_key, port=48189):
+    event = {
+        "source": "lab",
+        "id": "d1",
+        "kind": "decision",
+        "agent": "urn:agent:lab",
+        "occurredAt": "2026-12-29T10:00:00Z",
+        "summary": "Review approved",
+        "dependsOn": ["urn:evidence:abc"],
+    }
+    signed = sign_event(event, private_key)
+    receipt = send_event(signed, port=port)
+    return receipt.action, receipt.duplicate
+```
+
+- Studio retains the exact body in history. Keep secrets, document contents and
+  personal data out of events. A correction uses a new ID, `kind="correction"`
+  and `supersedes` set to the old subject. REST `forget()` only affects memory.
+- `sign_event` accepts a dictionary or exact UTF-8 JSON bytes up to 16 KiB.
+  The signature covers `b"aingle-connect-v1\n"` followed by the body. The
+  immutable `SignedEvent` carries `body`, lowercase hex `signature`, `subject`
+  and the BLAKE3 `digest`. Use `signed.verify(trusted_public_key)` to check a
+  detached signature, including after reconstructing `SignedEvent(body, signature)`.
+- `send_event` makes one POST to `http://127.0.0.1:<port>/v1/events`, with no
+  environment proxy or redirects. A 201 receipt indicates a new event and a
+  200 receipt indicates a duplicate. The SDK checks the subject and digest,
+  the action hash format and the status against the duplicate flag. This
+  acknowledgement alone cannot prove inclusion in a signed workspace history.
+  Inspect memory, impact and revision evidence in Studio.
+- On a disconnect, 5xx or `409 conflict`, back off and call `send_event` again
+  with the **same signed object**. For retries across restarts, preserve
+  `signed.body` and `signed.signature` securely before the first attempt.
+  `409 collision` indicates a reused ID with different evidence. Investigate
+  `witnessConflict` separately. Invalid input raises `ValueError`. HTTP and
+  receipt errors raise `AIngleError` with `status` and `message`. A transport
+  failure has status zero.
 
 ## Configuration
 
@@ -69,11 +112,17 @@ non-2xx response.
 | `memory_stats()`                                        | Short and long term memory counts.       |
 | `forget(id)`                                            | Delete a memory by id.                   |
 
+Vector search reads long-term memory. Recently remembered short-term entries
+may appear in `recall()` before they appear in `search()`.
+
 ### Triples (semantic graph)
 
 The triple `object` is an untagged value: `str`, `int`, `float`, `bool`, or a
 node reference `{"node": "http://example.org/thing"}`. Use the `node_ref`
 helper to build a node reference.
+List filters preserve literal types, so `"42"`, `42`, `'{"node":"urn:x"}'`
+and `node_ref("urn:x")` are distinct. You can reuse the `<name>` form returned
+by Cortex in patterns and node references.
 
 ```python
 from aingle_sdk import node_ref
@@ -85,6 +134,7 @@ client.create_triple("ada", "knows", node_ref("http://example.org/grace"))
 | Method                                                       | Description                       |
 |--------------------------------------------------------------|-----------------------------------|
 | `create_triple(subject, predicate, object)`                  | Insert one triple.                |
+| `create_triples(triples)`                                   | Insert a list of `CreateTriple` objects. |
 | `list_triples(*, subject, predicate, object, limit, offset)` | List triples with filters.        |
 | `get_triple(id)`                                             | Fetch a triple by id.             |
 | `delete_triple(id)`                                          | Delete a triple by id.            |
@@ -113,17 +163,24 @@ except AIngleError as err:
 
 ```bash
 # Install dev dependencies.
-pip install -e ".[dev]"
+python -m pip install -e ".[connect,dev]"
 
 # Run tests.
-pytest
+python -m pytest
+AINGLE_CORTEX_BIN=/path/to/aingle-cortex python -m pytest tests/test_cortex.py
 
 # Type checking.
 mypy src
 
 # Linting.
-ruff check src
+ruff check src tests
+ruff format --check src tests
+python -m build
 ```
+
+The live REST test launches its own loopback process and temporary database.
+It skips when `AINGLE_CORTEX_BIN` is unset. The other tests use the shared
+public signature vector and an isolated local HTTP server.
 
 ## License
 
