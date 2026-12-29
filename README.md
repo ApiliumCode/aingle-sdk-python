@@ -80,6 +80,7 @@ signature travel to the webhook.
 ```python
 from aingle_sdk.connect import sign_event, send_event
 
+
 def record_decision(private_key, port=48189):
     event = {
         "source": "lab",
@@ -104,6 +105,11 @@ def record_decision(private_key, port=48189):
   characters. Each predicate must be unique. The SDK signs the supplied
   identifiers as given. Use the Connect observer to pseudonymize source fields.
   Only `dependsOn` expresses evidence dependencies for impact analysis.
+- A Studio observer with an approved cross-source mapping can also emit
+  `urn:aingle:shared:v1:<scope>:<Entity>:<digest>`. The scope and digest each
+  contain 64 lowercase hexadecimal characters. The SDK checks the format and
+  signs the link as supplied. Studio controls approval. Keep the correlation
+  secret out of the event.
 - `sign_event` accepts a dictionary or exact UTF-8 JSON bytes up to 16 KiB.
   The signature covers `b"aingle-connect-v1\n"` followed by the body. The
   immutable `SignedEvent` carries `body`, lowercase hex `signature`, `subject`

@@ -74,9 +74,10 @@ def _subject(body: bytes) -> str:
                 )
                 and predicate not in seen
                 and re.fullmatch(
-                    "urn:aingle:entity:v1:"
+                    "urn:aingle:(?:entity:v1:"
                     + re.escape(event["source"])
-                    + ":[A-Za-z][A-Za-z0-9_]{0,47}:[0-9a-f]{64}",
+                    + "|shared:v1:[0-9a-f]{64}):"
+                    + "[A-Za-z][A-Za-z0-9_]{0,47}:[0-9a-f]{64}",
                     target,
                 )
             ):

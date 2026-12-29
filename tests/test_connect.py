@@ -49,6 +49,29 @@ def test_typed_relations_are_scoped_and_unambiguous():
             sign_event(dict(EVENT, relations=bad), key)
 
 
+def test_shared_relations_match_cross_language_vector_and_reject_bad_scopes():
+    key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    target = "urn:aingle:shared:v1:" + "b" * 64 + ":Account:" + "a" * 64
+    link = {"predicate": "urn:aingle:relation:v1:paidBy", "object": target}
+    signed = sign_event(dict(EVENT, relations=[link]), key)
+    signed.verify(key.public_key())
+    assert signed.signature == (
+        "d5ef0c44efa3f6aa9ef240f3374e46094eb97116855778d1a89cd61d005a48b1"
+        "745b6f2c403cfa4325b8ce5aa0fd4d69ff8cb6f35fc4e5501bdc59c7e0b9ac0c"
+    )
+    for bad in (
+        target.replace("bb", "b", 1),
+        target.replace("bb", "Bb", 1),
+        target.replace("Account", "_Account"),
+        target[:-1] + "A",
+        target + "\n",
+        target.replace("shared", "entity"),
+        target.replace("shared:v1", "shared:v2"),
+    ):
+        with pytest.raises(ValueError):
+            sign_event(dict(EVENT, relations=[dict(link, object=bad)]), key)
+
+
 def test_sign_exact_utf8_once():
     key = Ed25519PrivateKey.generate()
     signed = sign_event(EVENT, key)
