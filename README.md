@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/ApiliumCode/aingle/main/assets/aingle.svg" width="56" height="56" alt="AIngle">
+
 # AIngle SDK for Python
 
 Version 0.15.0 supports AIngle Córtex and Studio 0.15.0. Use
