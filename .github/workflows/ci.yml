@@ -15,6 +15,24 @@ permissions:
   contents: read
 
 jobs:
+  license:
+    name: Apache 2.0 license and Community notice
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify license text and attribution
+        shell: bash
+        run: |
+          # The reviewed license text is independent of the Community engine.
+          echo '3a08e8a608fa21b761510cf017f1db19b630c5c43e89fae7c96a93823a22991e  LICENSE' | sha256sum --check
+          grep -Fq '[Apache 2.0](LICENSE)' README.md
+          grep -Fq 'AIngle Community' README.md
+          grep -Fq '[MPL 2.0](https://www.mozilla.org/MPL/2.0/)' README.md
+          python3 -c 'import tomllib; assert tomllib.load(open("pyproject.toml", "rb"))["project"]["license"] == "Apache-2.0"'
+
   build:
     # setup-python provides CPython 3.9 for Ubuntu 24.04, but not 26.04.
     runs-on: ${{ matrix.python == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
@@ -23,6 +41,8 @@ jobs:
         python: ["3.9", "3.12", "3.14"]
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
@@ -52,6 +72,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v6
         with:
           repository: ApiliumCode/aingle
