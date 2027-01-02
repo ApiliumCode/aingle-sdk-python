@@ -2,19 +2,17 @@
 
 # AIngle SDK for Python
 
-The published 0.15.0 SDK supports AIngle Córtex and Studio 0.15.0. Use
+This 1.0.0rc1 client targets Córtex and Studio 1.0.0-rc.1. Use
 `AIngleClient` for the REST graph and operational memory, `HistoryClient` for
 authenticated historical reads and the optional Connect producer for writes.
-This checkout also includes signed transactions for the Córtex 0.19
-transaction endpoint. Install from source for this feature.
+Install the transactions extra for signed writes and receipt verification.
 
 ## Installation
 
-Download the wheel and its SHA-256 checksum from [GitHub Releases](https://github.com/ApiliumCode/aingle-sdk-python/releases/tag/v0.15.0). Verify the checksum and install with Python 3.9 or later. REST and History clients
-work without the `[connect]` extra.
+From the candidate checkout with Python 3.9 or later, run
 
 ```bash
-python -m pip install "./aingle_sdk-0.15.0-py3-none-any.whl[connect]"
+python -m pip install ".[connect,transactions]"
 ```
 
 ## Quick Start
