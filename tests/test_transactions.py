@@ -10,6 +10,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from aingle_sdk import AIngleError
 from aingle_sdk.transactions import (
+    ConditionError,
+    Mutation,
     TransactionClient,
     TransactionConflictError,
     fact_id,
@@ -145,9 +147,15 @@ def endpoint(monkeypatch):
     def handler(request):
         requests.append(request)
         assert request.headers["Authorization"] == "Bearer test-token"
-        assert request.url.path == "/api/v1/transactions" + (
-            "/head" if request.method == "GET" else ""
-        )
+        suffix = "/head" if request.method == "GET" else ""
+        if request.method == "POST" and b'"actor"' not in request.content:
+            suffix = "/lookup"
+            assert request.headers["Content-Type"] == "application/json"
+            assert json.loads(request.content) == {
+                "subject": "urn:s",
+                "predicate": "urn:p",
+            }
+        assert request.url.path == "/api/v1/transactions" + suffix
         result = responses.pop(0)
         if result is None:
             raise httpx.ReadError("Connection lost")
@@ -185,6 +193,105 @@ def test_exact_replay_after_lost_response(endpoint):
     assert error.value.status == 0
     assert CLIENT.submit(BODY)["replayed"]
     assert requests[1].content == requests[2].content == BODY
+
+
+ROW = dict(subject="urn:s", predicate="urn:p", object={"node": "urn:v"})
+PARAMS = dict(account="alice", private_key=EDITOR)
+
+
+def snapshot(values, **changes):
+    data = {"base": BASE, "signer": PIN, "values": values, **changes}
+    return httpx.Response(200, json=data)
+
+
+def test_upsert_exact_edits_and_stale_delivery(endpoint):
+    responses, requests = endpoint
+    responses.extend(
+        [
+            snapshot([]),
+            snapshot([]),
+            snapshot(["urn:v"]),
+            snapshot([ROW["object"]]),
+            snapshot([ROW["object"]]),
+            httpx.Response(409, json={"base": NEXT, "code": "rebase_required"}),
+        ]
+    )
+    insert = CLIENT.prepare_upsert(ROW, **PARAMS)
+    assert insert == Mutation("insert", BASE, prepare(insert=[ROW], remove=[]))
+    assert CLIENT.prepare_compare_and_set(ROW, None, **PARAMS) == insert
+    old = dict(ROW, object="urn:v")
+    replace = CLIENT.prepare_compare_and_set(ROW, "urn:v", **PARAMS)
+    assert replace == Mutation(
+        "replace", BASE, CLIENT.prepare_replace(old, ROW["object"], base=BASE, **PARAMS)
+    )
+    assert CLIENT.prepare_upsert(ROW, **PARAMS) == Mutation("unchanged", BASE, None)
+    delete = CLIENT.prepare_delete_if("urn:s", "urn:p", ROW["object"], **PARAMS)
+    removal = {"id": fact_id(ROW), "subject": "urn:s"}
+    assert delete == Mutation("delete", BASE, prepare(insert=[], remove=[removal]))
+    with pytest.raises(TransactionConflictError) as error:
+        CLIENT.submit(replace.transaction)
+    assert error.value.code == "rebase_required"
+    assert len(requests) == 6 and requests[-1].content == replace.transaction
+
+
+@pytest.mark.parametrize(
+    "values,expected,code",
+    [
+        ([], "missing", "expected_mismatch"),
+        ([ROW["object"]], None, "expected_mismatch"),
+        ([ROW["object"]], "urn:v", "expected_mismatch"),
+        (["urn:v", ROW["object"]], "urn:v", "multiple_values"),
+    ],
+)
+def test_preconditions_checked_before_noop(endpoint, values, expected, code):
+    responses, requests = endpoint
+    responses.append(snapshot(values))
+    with pytest.raises(ConditionError) as error:
+        CLIENT.prepare_compare_and_set(ROW, expected, **PARAMS)
+    assert error.value.code == code and error.value.base == BASE
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        snapshot([], signer=NEXT),
+        snapshot([], base=""),
+        snapshot(None),
+        snapshot([None]),
+        snapshot([{"node": "x", "extra": False}]),
+        snapshot(["x"] * 65),
+        snapshot([], extra=True),
+        httpx.Response(409, json={"base": NEXT, "code": "rebase_required"}),
+        httpx.Response(403, json={"error": "private"}),
+    ],
+)
+def test_lookup_rejects_bad_snapshot(endpoint, response):
+    responses, requests = endpoint
+    responses.append(response)
+    with pytest.raises(AIngleError) as error:
+        CLIENT.prepare_upsert(ROW, **PARAMS)
+    assert not isinstance(error.value, TransactionConflictError)
+    assert len(requests) == 1
+
+
+def test_ambiguous_upsert_and_wrong_delete_leave_values_alone(endpoint):
+    responses, requests = endpoint
+    responses.extend([snapshot([ROW["object"], "other"]), snapshot(["urn:v"])])
+    with pytest.raises(ConditionError, match="multiple_values"):
+        CLIENT.prepare_upsert(ROW, **PARAMS)
+    with pytest.raises(ConditionError, match="expected_mismatch"):
+        CLIENT.prepare_delete_if("urn:s", "urn:p", ROW["object"], **PARAMS)
+    assert len(requests) == 2
+
+
+def test_upsert_rejects_invalid_input_without_io(endpoint):
+    for bad in [None, 123, {}, {"node": ""}]:
+        with pytest.raises(ValueError):
+            CLIENT.prepare_upsert(dict(ROW, object=bad), **PARAMS)
+        with pytest.raises(ValueError):
+            CLIENT.prepare_delete_if("urn:s", "urn:p", bad, **PARAMS)
+    assert not endpoint[1]
 
 
 @pytest.mark.parametrize("code", ["conflict", "rebase_required"])

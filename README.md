@@ -113,6 +113,46 @@ def replace_owner(origin, token, node_key, private_key, base, save_pending,
   status zero. HTTP rejection and invalid receipts also raise `AIngleError`
   with the response status. `TransactionConflictError` exposes `code` and `base`.
 
+### Signed upsert and conditional edits
+
+Each helper reads once with `client.lookup(subject, predicate)` and prepares
+a signed edit. Use the transaction client and durable save function above
+to save the bytes before submitting.
+
+```python
+row = {"subject": "urn:project:Atlas", "predicate": "urn:example:owner",
+       "object": {"node": "urn:person:Luis"}}
+editor = {"account": "alice", "private_key": private_key}
+plan = client.prepare_upsert(row, **editor)
+if plan.transaction is not None:
+    save_pending(plan.transaction)
+    receipt = client.submit(plan.transaction)
+```
+
+`plan.kind` is `insert` for absence or `replace` for one different value.
+Equal values return `unchanged` with the observed `plan.base`, no transaction
+and no receipt. For an exact precondition, use
+`client.prepare_compare_and_set(row, expected, **editor)` with a literal,
+a node or `None` for absence. To delete only a matching value, use
+`client.prepare_delete_if(subject, predicate, expected, **editor)`.
+A literal and a node with identical text differ. A mismatch or multiple
+values raise `ConditionError` with `code` set to `expected_mismatch` or
+`multiple_values` before signing, even if the desired value is present.
+
+A lookup requires a writer grant for the subject prefix and exact predicate.
+The writer disables lookup by default. It returns up to 64 values and the base
+from a single read. Treat the values as a server response. The verified receipt
+covers the signed edit at that base.
+
+After a stale rejection, review and prepare again with a fresh lookup, even for
+`rebase_required`. Never rebase these conditional edits. If delivery is uncertain,
+first reconcile by resubmitting the exact saved transaction.
+
+To test on an idle disposable writer, configure the writer with
+`AINGLE_TX_LOOKUP_GRANTS=[{"subject_prefix":"urn:sdk:upsert:","predicate":"urn:status"}]`
+and run `python examples/live_upserts.py`
+with the same five transaction environment variables listed below.
+
 ## Read a Studio project's history
 
 Ask the project operator for a private `.aingle-reader` grant with the

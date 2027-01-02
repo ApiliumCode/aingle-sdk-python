@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import httpx
 from blake3 import blake3
@@ -303,7 +304,11 @@ class TransactionConflictError(AIngleError):
         self._signer = signer
 
     def rebase(self, *, private_key: Ed25519PrivateKey) -> bytes:
-        """Explicitly sign the same edits at the proposed base. Does no I/O."""
+        """Sign independent edits at the proposed base without I/O.
+
+        For upserts and conditional edits, repeat the lookup instead. The
+        signed bytes alone do not preserve application preconditions.
+        """
         req, _ = _check_request(self._request, self._signer)
         actor = req["actor"]
         if self.code != "rebase_required" or self.base == req["base"]:
@@ -318,6 +323,24 @@ class TransactionConflictError(AIngleError):
             req["insert"],
             req["remove"],
         )
+
+
+class ConditionError(ValueError):
+    """A local predicate check prevented signing. No edit was submitted."""
+
+    def __init__(self, code: str, base: str):
+        super().__init__(code)
+        self.code = code
+        self.base = base
+
+
+@dataclass(frozen=True)
+class Mutation:
+    """A decision at one writer revision. Only unchanged has no transaction."""
+
+    kind: Literal["insert", "replace", "delete", "unchanged"]
+    base: str
+    transaction: bytes | None
 
 
 class TransactionClient:
@@ -355,6 +378,104 @@ class TransactionClient:
         if result.get("signer") != self._signer or not _hex(result.get("base")):
             raise AIngleError(200, "Invalid transaction head or node signer")
         return result
+
+    def lookup(self, subject: str, predicate: str) -> dict[str, Any]:
+        """Read the values and base together from the pinned writer."""
+        if not (_term(subject) and _term(predicate)):
+            raise ValueError("Invalid lookup terms")
+        result = self._send(
+            _encode(dict(subject=subject, predicate=predicate)), lookup=True
+        )
+        try:
+            if not (
+                result.keys() == {"signer", "base", "values"}
+                and result["signer"] == self._signer
+                and _hex(result["base"])
+                and isinstance(result["values"], list)
+                and len(result["values"]) <= 64
+            ):
+                raise ValueError
+            for value in result["values"]:
+                _insertion(dict(subject=subject, predicate=predicate, object=value))
+        except ValueError as exc:
+            raise AIngleError(200, "Invalid transaction lookup") from exc
+        return result
+
+    def prepare_upsert(
+        self, triple: dict[str, Any], *, account: str, private_key: Ed25519PrivateKey
+    ) -> Mutation:
+        """Read once, then sign an insert or exact replacement if needed."""
+        return self._mutation(_insertion(triple), account, private_key)
+
+    def prepare_compare_and_set(
+        self,
+        triple: dict[str, Any],
+        expected: str | dict[str, str] | None,
+        *,
+        account: str,
+        private_key: Ed25519PrivateKey,
+    ) -> Mutation:
+        """Require one exact value, or None for absence, before preparing a set."""
+        row = _insertion(triple)
+        if expected is not None:
+            expected = _insertion(dict(row, object=expected))["object"]
+        return self._mutation(
+            row, account, private_key, conditional=True, expected=expected
+        )
+
+    def prepare_delete_if(
+        self,
+        subject: str,
+        predicate: str,
+        expected: str | dict[str, str],
+        *,
+        account: str,
+        private_key: Ed25519PrivateKey,
+    ) -> Mutation:
+        """Sign a deletion only if the expected object is the sole value."""
+        row = _insertion(dict(subject=subject, predicate=predicate, object=expected))
+        return self._mutation(
+            row,
+            account,
+            private_key,
+            conditional=True,
+            expected=row["object"],
+            delete=True,
+        )
+
+    def _mutation(
+        self,
+        row: dict[str, Any],
+        account: str,
+        private_key: Ed25519PrivateKey,
+        *,
+        conditional: bool = False,
+        expected: str | dict[str, str] | None = None,
+        delete: bool = False,
+    ) -> Mutation:
+        snapshot = self.lookup(row["subject"], row["predicate"])
+        base, values = snapshot["base"], snapshot["values"]
+        if len(values) > 1:
+            raise ConditionError("multiple_values", base)
+        current = values[0] if values else None
+        if conditional and current != expected:
+            raise ConditionError("expected_mismatch", base)
+        if not delete and current == row["object"]:
+            return Mutation("unchanged", base, None)
+        remove = []
+        if values:
+            old = dict(row, object=current)
+            remove.append({"id": _fact_id(old), "subject": row["subject"]})
+        body = self.prepare(
+            base=base,
+            account=account,
+            private_key=private_key,
+            insert=[] if delete else [row],
+            remove=remove,
+        )
+        return Mutation(
+            "delete" if delete else "replace" if values else "insert", base, body
+        )
 
     def prepare(
         self,
@@ -406,7 +527,9 @@ class TransactionClient:
             raise AIngleError(200, "Invalid transaction receipt") from exc
         return receipt
 
-    def _send(self, body: bytes | None, base: str | None = None) -> dict[str, Any]:
+    def _send(
+        self, body: bytes | None, base: str | None = None, *, lookup: bool = False
+    ) -> dict[str, Any]:
         headers = {
             "Authorization": "Bearer " + self._token,
             "Accept-Encoding": "identity",
@@ -416,7 +539,8 @@ class TransactionClient:
         try:
             with httpx.stream(
                 "GET" if body is None else "POST",
-                self._endpoint + ("/head" if body is None else ""),
+                self._endpoint
+                + ("/lookup" if lookup else "/head" if body is None else ""),
                 headers=headers,
                 content=body,
                 timeout=self._timeout,
@@ -424,7 +548,7 @@ class TransactionClient:
                 trust_env=False,
             ) as response:
                 status = response.status_code
-                if status != 200 and not (body is not None and status == 409):
+                if status != 200 and not (base is not None and status == 409):
                     raise AIngleError(status, "Transaction request rejected")
                 limit = 4096 if body is None or status == 409 else 64 * 1024**2
                 raw = bytearray()
