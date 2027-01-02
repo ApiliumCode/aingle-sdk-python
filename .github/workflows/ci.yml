@@ -56,15 +56,17 @@ jobs:
           python -m pip install "$wheel"
           python -I -c 'from aingle_sdk.history import HistoryClient'
           python -I -c 'from aingle_sdk import AIngleClient, __version__; from importlib.metadata import version; assert __version__ == version("aingle-sdk")'
-          python -m pip install "$wheel[connect]" pytest
+          python -m pip install "$wheel[transactions]" pytest
+          python -I -c 'from aingle_sdk.transactions import TransactionClient, verify_receipt'
+          python -m pip install "$wheel[connect]"
           python -m pip check
           python -I -m pytest -q --import-mode=importlib
       - name: Lint, format and type-check
         if: matrix.python == '3.12'
         run: |
-          python -m pip install ".[connect,dev]"
-          ruff check src tests
-          ruff format --check src tests
+          python -m pip install ".[connect,transactions,dev]"
+          ruff check src tests examples
+          ruff format --check src tests examples
           mypy src
 
   live:

@@ -29,6 +29,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+transactions = [
+    "blake3>=0.4.1",
+    "cryptography>=42",
+]
 connect = [
     "blake3>=0.4.1",
     "cryptography>=42",

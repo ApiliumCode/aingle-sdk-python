@@ -6,6 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 
 from aingle_sdk import AIngleClient, AIngleError, CreateTriple, node_ref
@@ -97,6 +98,11 @@ def test_real_cortex(cortex):
         )
     assert cortex.list_triples(limit=1, offset=1).total == len(values)
     link = cortex.create_triple("urn:another", "urn:link", node_ref("urn:sample"))
+    history = cortex.dag_history(link.subject, limit=1)
+    assert len(history) == 1 and history[0].signature_status == "signed"
+    # This fixture owns the process. Production clients pin the key independently.
+    key = httpx.get(cortex.base_url + "/api/v1/dag/stats").json()["signing_public_key"]
+    assert cortex.verify_dag_action(history[0].hash, key).valid
     assert cortex.get_triple(link.id).object == link.object
     assert cortex.subjects(predicate=link.predicate).subjects == [link.subject]
     assert cortex.predicates(subject=link.subject).predicates == [link.predicate]

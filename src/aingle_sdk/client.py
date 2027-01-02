@@ -8,6 +8,7 @@ memory cortex for AI agents. Built on httpx.
 from __future__ import annotations
 
 import json as _json
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -17,6 +18,8 @@ from .types import (
     AIngleError,
     BatchInsertResult,
     CreateTriple,
+    DagAction,
+    DagVerification,
     Health,
     MemoryStats,
     PredicatesResult,
@@ -346,3 +349,72 @@ class AIngleClient:
         return PredicatesResult(
             predicates=list(raw.get("predicates", [])), total=raw.get("total", 0)
         )
+
+    def dag_history(self, subject: str, *, limit: int = 50) -> list[DagAction]:
+        """Read the most recent actions for a subject, newest first."""
+        subject = _name(subject)
+        if not subject.strip() or type(limit) is not int or limit < 1:
+            raise ValueError("Expected a subject and positive history limit")
+        rows = self._request(
+            "GET", "/api/v1/dag/history", params={"subject": subject, "limit": limit}
+        )
+        if not isinstance(rows, list) or len(rows) > limit:
+            raise AIngleError(200, "Invalid DAG history")
+        actions = []
+        for row in rows:
+            if (
+                not isinstance(row, dict)
+                or not _hex32(row.get("hash"))
+                or row.get("signature_status")
+                not in ("signed", "unsigned", "unsigned_by_design")
+                or row.get("signed") is not (row["signature_status"] == "signed")
+            ):
+                raise AIngleError(200, "Invalid DAG action summary")
+            try:
+                actions.append(
+                    DagAction(
+                        hash=row["hash"],
+                        parents=row["parents"],
+                        author=row["author"],
+                        seq=row["seq"],
+                        timestamp=row["timestamp"],
+                        payload_type=row["payload_type"],
+                        payload_summary=row["payload_summary"],
+                        signed=row["signed"],
+                        signature_status=row["signature_status"],
+                        content_hash=row.get("content_hash"),
+                    )
+                )
+            except KeyError as exc:
+                raise AIngleError(200, "Incomplete DAG action summary") from exc
+        return actions
+
+    def verify_dag_action(self, action_hash: str, public_key: str) -> DagVerification:
+        """Ask Cortex to check an action against an independently pinned public key."""
+        if not _hex32(action_hash) or not _hex32(public_key):
+            raise ValueError("Expected 64 hex digits for action hash and public key")
+        action_hash, public_key = action_hash.lower(), public_key.lower()
+        result = self._request(
+            "GET",
+            f"/api/v1/dag/verify/{action_hash}",
+            params={"public_key": public_key},
+        )
+        if (
+            not isinstance(result, dict)
+            or type(result.get("valid")) is not bool
+            or result.get("action_hash") != action_hash
+            or result.get("public_key") != public_key
+            or not isinstance(result.get("detail"), str)
+            or not result["detail"]
+        ):
+            raise AIngleError(200, "Inconsistent DAG verification response")
+        return DagVerification(
+            valid=result["valid"],
+            action_hash=action_hash,
+            public_key=public_key,
+            detail=result["detail"],
+        )
+
+
+def _hex32(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch("[a-fA-F0-9]{64}", value) is not None
