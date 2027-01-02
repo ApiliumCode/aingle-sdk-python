@@ -2,9 +2,11 @@
 
 # AIngle SDK for Python
 
-Version 0.15.0 supports AIngle Córtex and Studio 0.15.0. Use
+The published 0.15.0 SDK supports AIngle Córtex and Studio 0.15.0. Use
 `AIngleClient` for the REST graph and operational memory, `HistoryClient` for
 authenticated historical reads and the optional Connect producer for writes.
+This checkout also includes signed transactions for the Córtex 0.19
+transaction endpoint. Install from source for this feature.
 
 ## Installation
 
@@ -30,6 +32,86 @@ with AIngleClient() as client:
     for hit in client.recall(tags=["preference"], limit=5):
         print(hit.relevance, hit.data)
 ```
+
+## Submit a signed graph transaction
+
+Install with `python -m pip install ".[transactions]"` from this checkout.
+Ask the operator for the transaction origin, a dedicated bearer token, the
+node's independently confirmed Ed25519 public key (64 lowercase hex characters)
+and an editor account bound to your public key. Keep your Ed25519 private key
+local. The client accepts HTTPS or loopback HTTP, disables environment proxies
+and never follows redirects. Only transaction routes receive the token.
+
+To replace one known fact at its original revision, prepare the signed request
+in one line. The helper computes the original fact ID, preserves the subject
+and predicate, and rejects an unchanged object. It returns immutable bytes
+without contacting the node.
+
+```python
+body = client.prepare_replace(old, new_object, base=base, account="alice", private_key=key)
+```
+
+This example transfers ownership and allows one optional retry.
+
+```python
+from aingle_sdk.transactions import (
+    TransactionClient, TransactionConflictError, verify_receipt,
+)
+
+
+def replace_owner(origin, token, node_key, private_key, base, save_pending,
+                  *, allow_rebase=False):
+    client = TransactionClient(origin, token=token, signer=node_key)
+    old = {"subject": "urn:project:Atlas", "predicate": "urn:example:owner",
+           "object": {"node": "urn:person:Ana"}}
+    body = client.prepare_replace(
+        old, {"node": "urn:person:Luis"},
+        base=base, account="alice", private_key=private_key,
+    )
+    save_pending(body)
+    try:
+        receipt = client.submit(body)
+    except TransactionConflictError as err:
+        if err.code != "rebase_required" or not allow_rebase:
+            raise
+        body = err.rebase(private_key=private_key)
+        save_pending(body)
+        receipt = client.submit(body)  # At most one explicit rebase.
+    return verify_receipt(receipt, body, signer=node_key), receipt
+```
+
+- For a batch, call `client.prepare(base=base, account=account, private_key=key,
+  insert=rows, remove=deletions)`. Build each deletion with
+  `{"id": fact_id(old), "subject": old["subject"]}` using `fact_id` from
+  `aingle_sdk.transactions`.
+- Supply the base hash of the state you edited. For a fresh insertion, use
+  `client.head()["base"]` and omit `remove`. The client checks the returned
+  signer against the configured pin. The head itself is a server response.
+- Supply a `cryptography` Ed25519PrivateKey. Each object is a string literal
+  or a single `{"node": "..."}` reference. Each deletion names the original
+  subject and fact ID. The SDK signs ordered deletions followed by ordered
+  insertions. Each fact may appear once. The request limit is 50,000 changes
+  and 32 MiB of JSON. Each term must contain 1–65,535 UTF-8 bytes with no NUL.
+  Use Studio for protected events, approvals and SHACL validation.
+- Implement `save_pending` as a durable private write of the exact request
+  bytes before each submission. If a response is lost, call
+  `client.submit(saved_bytes)` again, including after a restart. A replay
+  returns the original action with `replayed=True`. A new base creates a
+  different signed request. The client never retries or re-signs automatically.
+- A 409 `conflict` requires review. Only `rebase_required` allows the original
+  editor to sign the same operations at the returned base. Enable this only
+  if independent changes cannot invalidate other assumptions your edit made.
+  The server checks the edited subject and predicate pairs, including transient
+  changes. It cannot infer other facts your application read.
+- `submit` checks the saved editor signature, exact ordered operations, author,
+  parent, action hash and pinned node signature. Keep the receipt and request
+  together. `verify_receipt(receipt, saved_bytes, signer=node_key)` repeats
+  these checks offline and returns the verified action hash. It raises
+  `ValueError` on failure. The signatures cover the action. The replay flag
+  and current head are separate server claims.
+- Invalid input raises `ValueError`. Transport errors raise `AIngleError` with
+  status zero. HTTP rejection and invalid receipts also raise `AIngleError`
+  with the response status. `TransactionConflictError` exposes `code` and `base`.
 
 ## Read a Studio project's history
 
@@ -218,7 +300,7 @@ except AIngleError as err:
 
 ```bash
 # Install dev dependencies.
-python -m pip install -e ".[connect,dev]"
+python -m pip install -e ".[connect,transactions,dev]"
 
 # Run tests.
 python -m pytest
@@ -235,7 +317,20 @@ python -m build
 
 The live REST test launches its own loopback process and temporary database.
 It skips when `AINGLE_CORTEX_BIN` is unset. The other tests use the shared
-public signature vector and an isolated local HTTP server.
+public signature vectors and isolated HTTP tests.
+
+To exercise a disposable transaction-enabled writer, set `AINGLE_TX_URL`
+(origin only), `AINGLE_TX_TOKEN`, `AINGLE_TX_SIGNER`, `AINGLE_TX_ACCOUNT` and
+`AINGLE_TX_SEED` (32-byte test editor seed in hex) in the process environment.
+Run `python examples/live_transactions.py` with no concurrent writers. It
+creates a unique subject, replaces the value, replays both requests and
+checks the verified action hashes and unchanged head. It leaves the signed
+test changes in that writer's history.
+
+With the same disposable setup, run `python examples/live_conflicts.py` to
+test a stale replacement and an independent edit. The example changes one
+value and restores it, confirms the competing edit still conflicts, then
+explicitly re-signs the independent edit once. It adds four signed revisions.
 
 ## License
 
