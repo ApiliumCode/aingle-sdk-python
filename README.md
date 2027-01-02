@@ -31,6 +31,20 @@ with AIngleClient() as client:
         print(hit.relevance, hit.data)
 ```
 
+## Check the provenance of a graph subject
+
+Call `dag_history` on the REST client to read the newest DAG actions first. Pass either a bare subject or the subject returned by a triple query. Supply a trusted Ed25519 public key from your configuration as 64 hex digits.
+
+```python
+with AIngleClient() as client:
+    for row in client.dag_history("urn:order:7", limit=10):
+        if row.signature_status == "signed":
+            check = client.verify_dag_action(row.hash, pinned_key)
+            print(row.hash, check.valid)
+```
+
+A `signed` entry carries a signature. The check asks Córtex to verify that action against the supplied key. The SDK rejects a response for a different action or key. A false result means the signature check failed. This is a server verdict. Independent verification requires the signed payload from `GET /api/v1/dag/action/{hash}`. Treat the displayed summary as descriptive text.
+
 ## Submit a signed graph transaction
 
 Install with `python -m pip install ".[transactions]"` from this checkout.
@@ -321,6 +335,8 @@ client.create_triple("ada", "knows", node_ref("http://example.org/grace"))
 | `query(*, subject, predicate, object, limit)`   | Pattern match over triples.          |
 | `subjects(*, predicate, limit)`                 | Distinct subjects, optional filter.  |
 | `predicates(*, subject, limit)`                 | Distinct predicates, optional filter. |
+| `dag_history(subject, *, limit=50)` | List recent DAG actions for one subject. |
+| `verify_dag_action(action_hash, public_key)` | Ask Córtex to check a signature against a trusted key. |
 
 ## Error handling
 

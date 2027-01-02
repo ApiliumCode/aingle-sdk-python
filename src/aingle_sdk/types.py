@@ -253,3 +253,29 @@ def parse_query_result(raw: dict[str, Any]) -> QueryResult:
         total=raw.get("total", 0),
         pattern=raw.get("pattern"),
     )
+
+
+@dataclass
+class DagAction:
+    """A history summary. Signed indicates signature presence only."""
+
+    hash: str
+    parents: list[str]
+    author: str
+    seq: int
+    timestamp: str
+    payload_type: str
+    payload_summary: str
+    signed: bool
+    signature_status: str
+    content_hash: str | None
+
+
+@dataclass
+class DagVerification:
+    """Server-side signature check for a particular action and public key."""
+
+    valid: bool
+    action_hash: str
+    public_key: str
+    detail: str
