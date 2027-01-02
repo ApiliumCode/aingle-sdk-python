@@ -9,6 +9,8 @@ Install the transactions extra for signed writes and receipt verification.
 
 ## Installation
 
+Download the wheel and verify its SHA-256 from the [RC1 release](https://github.com/ApiliumCode/aingle-sdk-python/releases/tag/v1.0.0-rc.1). Install it with `python -m pip install "./aingle_sdk-1.0.0rc1-py3-none-any.whl[transactions]"`.
+
 From the candidate checkout with Python 3.9 or later, run
 
 ```bash
